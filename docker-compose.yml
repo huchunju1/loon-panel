@@ -1,0 +1,9 @@
+services:
+  loon-panel:
+    build: .
+    container_name: loon-panel
+    restart: unless-stopped
+    ports:
+      - "8898:8899"
+    volumes:
+      - ./data:/app/data

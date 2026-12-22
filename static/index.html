@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loon 面板</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+    background: linear-gradient(160deg, #10131c 0%, #1a1f30 55%, #141824 100%);
+    color: #f2f4fa; min-height: 100vh; padding: 16px 14px 40px;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  .glass {
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 18px; padding: 16px; margin-bottom: 14px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 22px; font-weight: 700; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #30d158; flex: none; }
+  .dot.off { background: #ff453a; }
+  .profile { color: rgba(255,255,255,.6); font-size: 13px; word-break: break-all; }
+  .spacer { flex: 1; }
+  button {
+    font: inherit; border: 1px solid rgba(255,255,255,.16); cursor: pointer;
+    background: rgba(255,255,255,.1); color: #f2f4fa; border-radius: 999px;
+    padding: 7px 14px; font-size: 14px;
+  }
+  button:active { background: rgba(255,255,255,.22); }
+  button:disabled { opacity: .45; }
+  .seg { display: flex; background: rgba(255,255,255,.08); border-radius: 999px; padding: 3px; gap: 2px; }
+  .seg button { border: none; background: transparent; padding: 6px 16px; color: rgba(255,255,255,.65); }
+  .seg button.on { background: #0a84ff; color: #fff; font-weight: 600; }
+  h2 { font-size: 15px; font-weight: 600; color: rgba(255,255,255,.75); margin-bottom: 12px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .card { background: rgba(255,255,255,.06); border-radius: 14px; padding: 12px; }
+  .card .k { font-size: 12px; color: rgba(255,255,255,.55); margin-bottom: 4px; }
+  .card .v { font-size: 21px; font-weight: 700; }
+  .card .s { font-size: 12px; color: rgba(255,255,255,.5); margin-top: 2px; }
+  .down { color: #30d158; } .up { color: #ff9f0a; }
+  .sub { margin-bottom: 14px; } .sub:last-child { margin-bottom: 0; }
+  .sub .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 6px; }
+  .sub .name { font-weight: 600; }
+  .sub .meta { color: rgba(255,255,255,.55); font-size: 12px; text-align: right; }
+  .bar { height: 8px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg,#0a84ff,#64d2ff); }
+  .bar i.low { background: linear-gradient(90deg,#ff453a,#ff9f0a); }
+  .group { border-top: 1px solid rgba(255,255,255,.08); padding: 12px 0; }
+  .group:first-of-type { border-top: none; padding-top: 0; }
+  .group .head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .group .gname { font-weight: 600; font-size: 15px; }
+  .group .gtype { font-size: 11px; color: rgba(255,255,255,.5); background: rgba(255,255,255,.08);
+    padding: 2px 8px; border-radius: 99px; }
+  .group .gsel { color: #64d2ff; font-size: 13px; margin-left: auto; text-align: right; word-break: break-all; }
+  .members { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .member { font-size: 13px; padding: 8px 10px; border-radius: 12px; display: flex;
+    align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); cursor: pointer; }
+  .member .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .member.sel { background: rgba(10,132,255,.35); border-color: #0a84ff; font-weight: 600; }
+  .member .ms { color: #30d158; font-size: 11px; white-space: nowrap; flex: none; }
+  .member .ms.bad { color: #ff453a; }
+  .bench { font-size: 12px; padding: 4px 10px; }
+  .toprow { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 5px 0; }
+  .toprow .nm { flex: 1; word-break: break-all; }
+  .toprow .vl { color: rgba(255,255,255,.65); flex: none; }
+  .toprow .bar { width: 90px; flex: none; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+  .tabs button.on { background: #0a84ff; border-color: #0a84ff; font-weight: 600; }
+  .muted { color: rgba(255,255,255,.5); font-size: 13px; }
+  .err { color: #ff9f0a; font-size: 13px; }
+  input {
+    font: inherit; width: 100%; padding: 12px; border-radius: 12px; margin-bottom: 12px;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff;
+  }
+  label { display: block; font-size: 13px; color: rgba(255,255,255,.65); margin-bottom: 6px; }
+  .primary { width: 100%; background: #0a84ff; border-color: #0a84ff; font-weight: 600; padding: 12px; }
+  .auth { max-width: 420px; margin: 8vh auto 0; }
+  .toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+    background: rgba(30,34,48,.95); border: 1px solid rgba(255,255,255,.18);
+    padding: 10px 18px; border-radius: 999px; font-size: 14px; opacity: 0;
+    transition: opacity .25s; pointer-events: none; max-width: 90vw; text-align: center;
+  }
+  .toast.show { opacity: 1; }
+  [hidden] { display: none !important; }
+  .nav { display: flex; gap: 6px; margin-bottom: 14px; overflow-x: auto; padding-bottom: 2px; }
+  .nav button { flex: 1; white-space: nowrap; padding: 9px 10px; }
+  .nav button.on { background: #0a84ff; border-color: #0a84ff; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .chip { font-size: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.1);
+    padding: 4px 10px; border-radius: 99px; color: rgba(255,255,255,.8); }
+  .chip b { color: #64d2ff; font-weight: 600; }
+  .formrow { display: flex; gap: 8px; margin-bottom: 10px; }
+  .formrow input { margin-bottom: 0; flex: 1; min-width: 0; }
+  .formrow button { flex: none; }
+  .formrow select { font: inherit; border-radius: 12px; padding: 0 10px; flex: none;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff; }
+  .rule { display: flex; gap: 8px; align-items: baseline; font-size: 13px;
+    padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
+  .rule:first-child { border-top: none; }
+  .rule .rt { flex: none; font-size: 11px; color: #64d2ff; background: rgba(10,132,255,.18);
+    padding: 2px 7px; border-radius: 99px; }
+  .rule .rk { flex: 1; word-break: break-all; min-width: 0; }
+  .rule .rp { flex: none; color: rgba(255,255,255,.65); text-align: right; word-break: break-all; }
+  .matchcard { background: rgba(10,132,255,.14); border: 1px solid rgba(10,132,255,.4);
+    border-radius: 14px; padding: 12px; font-size: 14px; margin-bottom: 10px; word-break: break-all; }
+  .matchcard .big { font-size: 18px; font-weight: 700; color: #64d2ff; }
+  .req { padding: 9px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px; }
+  .req:first-child { border-top: none; }
+  .req .rh { font-weight: 600; word-break: break-all; }
+  .req .rm { color: rgba(255,255,255,.55); margin-top: 3px; word-break: break-all; }
+  .req .fail { color: #ff9f0a; }
+  pre.json { white-space: pre-wrap; word-break: break-all; font-size: 12px;
+    background: rgba(0,0,0,.25); border-radius: 12px; padding: 12px; }
+  .loadmore { width: 100%; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 首次配置 -->
+  <section id="view-setup" class="glass auth" hidden>
+    <h2>首次配置</h2>
+    <label>Loon MCP 地址</label>
+    <input id="setup-url" type="url" autocomplete="off">
+    <label>Loon MCP Key（只存 NAS 服务端）</label>
+    <input id="setup-key" type="password" autocomplete="off" placeholder="粘贴 MCP Key">
+    <label>面板密码（以后打开面板用）</label>
+    <input id="setup-pw" type="password" autocomplete="new-password" placeholder="至少 4 位">
+    <button class="primary" id="setup-btn">保存并进入</button>
+    <p class="err" id="setup-err"></p>
+  </section>
+
+  <!-- 登录 -->
+  <section id="view-login" class="glass auth" hidden>
+    <h2>Loon 面板</h2>
+    <label>面板密码</label>
+    <input id="login-pw" type="password" autocomplete="current-password">
+    <button class="primary" id="login-btn">登录</button>
+    <p class="err" id="login-err"></p>
+  </section>
+
+  <!-- 主面板 -->
+  <main id="view-main" hidden>
+    <section class="glass">
+      <header>
+        <span class="dot" id="status-dot"></span>
+        <h1>Loon</h1>
+        <div class="seg" id="mode-seg">
+          <button data-mode="rule">分流</button>
+          <button data-mode="global">全局</button>
+          <button data-mode="direct">直连</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="refresh-btn">刷新</button>
+      </header>
+      <p class="profile" id="profile-line" style="margin-top:8px"></p>
+    </section>
+
+    <nav class="nav" id="main-nav">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="policies">策略组</button>
+      <button data-tab="rules">规则</button>
+      <button data-tab="requests">请求</button>
+      <button data-tab="tools">工具</button>
+    </nav>
+
+    <div id="tab-overview">
+    <section class="glass">
+      <h2>概览</h2>
+      <div class="cards" id="overview"><p class="muted">加载中…</p></div>
+    </section>
+
+    <section class="glass">
+      <h2>订阅剩余</h2>
+      <div id="subs"><p class="muted">加载中…</p></div>
+    </section>
+
+    <section class="glass">
+      <h2>流量排行</h2>
+      <div class="tabs" id="top-tabs">
+        <button data-by="node" class="on">节点</button>
+        <button data-by="policy">策略组</button>
+        <button data-by="domain">域名</button>
+      </div>
+      <div id="top"><p class="muted">加载中…</p></div>
+    </section>
+    </div>
+
+    <div id="tab-policies" hidden>
+    <section class="glass">
+      <h2>策略组（点组展开，点节点切换）</h2>
+      <div id="policies"><p class="muted">加载中…</p></div>
+    </section>
+    </div>
+
+    <div id="tab-rules" hidden>
+    <section class="glass">
+      <h2>规则概览</h2>
+      <div id="rule-stats"><p class="muted">加载中…</p></div>
+    </section>
+    <section class="glass">
+      <h2>规则命中测试</h2>
+      <div class="formrow">
+        <input id="match-host" type="text" placeholder="输入域名，如 www.google.com" autocomplete="off">
+        <button id="match-btn">测试</button>
+      </div>
+      <div id="match-result"></div>
+    </section>
+    <section class="glass">
+      <h2>规则搜索</h2>
+      <div class="formrow">
+        <input id="search-kw" type="text" placeholder="关键词，如 google / DIRECT / IP-CIDR" autocomplete="off">
+        <button id="search-btn">搜索</button>
+      </div>
+      <div id="search-result"></div>
+    </section>
+    <section class="glass">
+      <h2>规则列表</h2>
+      <div id="rule-list"><p class="muted">加载中…</p></div>
+      <button class="loadmore" id="rules-more" hidden>加载更多</button>
+    </section>
+    </div>
+
+    <div id="tab-requests" hidden>
+    <section class="glass">
+      <h2>最近请求</h2>
+      <div class="formrow">
+        <input id="req-filter" type="text" placeholder="按域名过滤" autocomplete="off">
+        <button id="req-refresh">刷新</button>
+      </div>
+      <div id="req-list"><p class="muted">加载中…</p></div>
+    </section>
+    </div>
+
+    <div id="tab-tools" hidden>
+    <section class="glass">
+      <h2>DNS 查询</h2>
+      <div class="formrow">
+        <input id="dns-host" type="text" placeholder="输入域名" autocomplete="off">
+        <select id="dns-type">
+          <option value="all">全部</option><option value="A">A</option><option value="AAAA">AAAA</option>
+        </select>
+        <button id="dns-btn">查询</button>
+      </div>
+      <div id="dns-result"></div>
+    </section>
+    <section class="glass">
+      <h2>MITM 状态</h2>
+      <div id="mitm"><p class="muted">加载中…</p></div>
+    </section>
+    <section class="glass">
+      <h2>日志文件</h2>
+      <div id="logs"><p class="muted">加载中…</p></div>
+    </section>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pick = (o, keys) => { for (const k of keys) if (o && o[k] != null) return o[k]; return null; };
+
+function fmtBytes(n) {
+  if (n == null || !isFinite(n)) return "—";
+  const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)) + " " + u[i];
+}
+function fmtExpire(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return "到期 " + d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+}
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}}, opts || {}));
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* 非 JSON */ }
+  if (r.status === 401 && path !== "/api/login") { show("login"); throw new Error("未登录"); }
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+const post = (path, body) => api(path, {method: "POST", body: JSON.stringify(body || {})});
+
+function show(view) {
+  $("#view-setup").hidden = view !== "setup";
+  $("#view-login").hidden = view !== "login";
+  $("#view-main").hidden = view !== "main";
+}
+
+/* ---------------- 概览 ---------------- */
+async function loadOverview() {
+  const [status, stats, mem, req] = await Promise.allSettled([
+    api("/api/status"), api("/api/stats"), api("/api/memory"), api("/api/request-status"),
+  ]);
+  const ok = status.status === "fulfilled";
+  $("#status-dot").className = "dot" + (ok ? "" : " off");
+  if (ok) {
+    const s = status.value;
+    $("#profile-line").textContent =
+      (pick(s, ["activeProfile","profile","config"]) || "") +
+      (s.globalPolicy ? " · 全局策略 " + s.globalPolicy : "");
+    const mode = String(pick(s, ["flowMode","mode","runningModel"]) || "").toLowerCase();
+    document.querySelectorAll("#mode-seg button").forEach(b =>
+      b.classList.toggle("on", b.dataset.mode === mode ||
+        (mode === "0" && b.dataset.mode === "rule") ||
+        (mode === "1" && b.dataset.mode === "global") ||
+        (mode === "2" && b.dataset.mode === "direct")));
+  } else {
+    $("#profile-line").textContent = "连不上 Loon MCP：" + status.reason.message;
+  }
+  const cards = [];
+  if (stats.status === "fulfilled") {
+    const st = stats.value;
+    const down = pick(st, ["downloadBytes","download","totalDownload","downBytes","bytesIn","received"]);
+    const up = pick(st, ["uploadBytes","upload","totalUpload","upBytes","bytesOut","sent"]);
+    const total = pick(st, ["totalRequests","requestCount","count","total"]);
+    if (down != null) cards.push(`<div class="card"><div class="k">累计下行</div><div class="v down">↓ ${fmtBytes(down)}</div></div>`);
+    if (up != null) cards.push(`<div class="card"><div class="k">累计上行</div><div class="v up">↑ ${fmtBytes(up)}</div></div>`);
+    if (total != null) cards.push(`<div class="card"><div class="k">请求数</div><div class="v">${Number(total).toLocaleString()}</div></div>`);
+    const failed = pick(st, ["failedRequests","failed","failureCount","errors"]);
+    if (failed != null) cards.push(`<div class="card"><div class="k">失败请求</div><div class="v">${Number(failed).toLocaleString()}</div></div>`);
+  }
+  if (mem.status === "fulfilled") {
+    const m = mem.value;
+    const used = pick(m, ["usedBytes","used","memoryUsed","residentBytes","footprint"]);
+    const mb = pick(m, ["usedMB","memoryMB","mb"]);
+    if (used != null || mb != null)
+      cards.push(`<div class="card"><div class="k">内存占用</div><div class="v">${used != null ? fmtBytes(used) : Number(mb).toFixed(1) + " MB"}</div></div>`);
+  }
+  if (req.status === "fulfilled") {
+    const r = req.value;
+    const on = pick(r, ["retentionEnabled","enabled","recording"]);
+    if (on != null)
+      cards.push(`<div class="card"><div class="k">请求记录</div><div class="v">${on ? "开启" : "关闭"}</div></div>`);
+  }
+  $("#overview").innerHTML = cards.length ? cards.join("") :
+    '<p class="muted">暂无概览数据（Loon 可能未开请求记录，或手机休眠中）</p>';
+}
+
+/* ---------------- 订阅 ---------------- */
+async function loadSubs() {
+  try {
+    const {items} = await api("/api/subs");
+    if (!items || !items.length) { $("#subs").innerHTML = '<p class="muted">配置里没解析到节点订阅</p>'; return; }
+    $("#subs").innerHTML = items.map(s => {
+      if (s.total == null)
+        return `<div class="sub"><div class="row"><span class="name">${esc(s.name)}</span>
+          <span class="meta">${s.error ? "查询失败：" + esc(s.error) : "无流量信息"} ${esc(fmtExpire(s.expire))}</span></div></div>`;
+      const pct = Math.max(0, Math.min(100, s.remaining / s.total * 100));
+      return `<div class="sub">
+        <div class="row"><span class="name">${esc(s.name)}</span>
+          <span class="meta">已用 ${fmtBytes(s.used)} / ${fmtBytes(s.total)} · ${esc(fmtExpire(s.expire))}</span></div>
+        <div class="row"><span>剩余 <b>${fmtBytes(s.remaining)}</b></span><span class="meta">${pct.toFixed(1)}%</span></div>
+        <div class="bar"><i class="${pct < 10 ? "low" : ""}" style="width:${pct}%"></i></div>
+      </div>`;
+    }).join("");
+  } catch (e) { $("#subs").innerHTML = `<p class="err">订阅查询失败：${esc(e.message)}</p>`; }
+}
+
+/* ---------------- 策略组 ---------------- */
+const benchResults = {};  // group -> {nodeName: "56/72ms" | "Timeout"}
+async function loadPolicies() {
+  try {
+    const r = await api("/api/policies");
+    const items = r.items || r.policies || [];
+    if (!items.length) { $("#policies").innerHTML = '<p class="muted">没有策略组数据</p>'; return; }
+    $("#policies").innerHTML = items.map(g => {
+      const name = pick(g, ["name","group"]) || "";
+      return `<div class="group" data-group="${esc(name)}">
+        <div class="head">
+          <span class="gname">${esc(name)}</span>
+          <span class="gtype">${esc(pick(g, ["type","kind"]) || "")}${g.count != null ? " · " + g.count : ""}</span>
+          <span class="gsel">${esc(g.selected || "")}</span>
+          <button class="bench" data-bench="${esc(name)}">测速</button>
+        </div>
+        <div class="members" hidden></div>
+      </div>`;
+    }).join("");
+    document.querySelectorAll("#policies .group").forEach(el => {
+      el.querySelector(".head").addEventListener("click", ev => {
+        if (ev.target.closest("[data-bench]")) return;
+        toggleGroup(el);
+      });
+      el.querySelector("[data-bench]").addEventListener("click", ev => {
+        ev.stopPropagation(); benchmark(el);
+      });
+    });
+  } catch (e) { $("#policies").innerHTML = `<p class="err">策略组加载失败：${esc(e.message)}</p>`; }
+}
+
+async function toggleGroup(el) {
+  const box = el.querySelector(".members");
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  if (box.dataset.loaded) return;
+  box.innerHTML = '<span class="muted">加载节点…</span>';
+  try {
+    const r = await api("/api/policy?group=" + encodeURIComponent(el.dataset.group));
+    const items = r.items || [];
+    const selected = r.selected || el.querySelector(".gsel").textContent;
+    const bench = benchResults[el.dataset.group] || {};
+    const names = items.map(it => typeof it === "string" ? it : (pick(it, ["name","node"]) || ""))
+      .filter(Boolean);
+    if (Object.keys(bench).length) {  // 测速后按第二个延迟升序，超时垫底
+      const key = n => { const m = /(\d+)ms\s*$/.exec(bench[n] || ""); return m ? +m[1] : 1e9; };
+      names.sort((a, b) => key(a) - key(b));
+    }
+    box.innerHTML = names.map(name => {
+      const ms = bench[name];
+      return `<span class="member${name === selected ? " sel" : ""}" data-node="${esc(name)}"><span class="nm">${esc(name)}</span>${
+        ms ? `<span class="ms${/timeout/i.test(ms) ? " bad" : ""}">${esc(ms)}</span>` : ""}</span>`;
+    }).join("") || '<span class="muted">无成员</span>';
+    box.dataset.loaded = "1";
+    box.querySelectorAll(".member").forEach(m =>
+      m.addEventListener("click", () => selectNode(el, m.dataset.node)));
+  } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+async function selectNode(el, node) {
+  const group = el.dataset.group;
+  if (!confirm(`把「${group}」切换到「${node}」？`)) return;
+  try {
+    const r = await post("/api/select", {group, node});
+    const now = r.selected || node;
+    el.querySelector(".gsel").textContent = now;
+    el.querySelectorAll(".member").forEach(m =>
+      m.classList.toggle("sel", m.dataset.node === now));
+    toast(`已切换：${group} → ${now}`);
+  } catch (e) { toast("切换失败：" + e.message); }
+}
+
+async function benchmark(el) {
+  const group = el.dataset.group;
+  const btn = el.querySelector("[data-bench]");
+  btn.disabled = true; btn.textContent = "测速中…";
+  try {
+    const r = await post("/api/benchmark", {group});
+    const map = {};
+    // Loon 实测返回 {name, result:"success", results:{节点名:"44ms, 90ms"|"Timeout, Timeout"}}
+    if (r.results && !Array.isArray(r.results) && typeof r.results === "object") {
+      for (const [name, v] of Object.entries(r.results)) map[name] = String(v);
+    } else {
+      const items = r.items || r.results || r.nodes || [];
+      for (const it of items) {
+        const name = pick(it, ["name","node"]);
+        if (!name) continue;
+        const v = pick(it, ["latency","ms","delay","result","value"]);
+        map[name] = v == null ? "" : (typeof v === "number" ? Math.round(v) + "ms" : String(v));
+      }
+    }
+    if (!Object.keys(map).length) throw new Error("无测速结果");
+    benchResults[group] = map;
+    const box = el.querySelector(".members");
+    delete box.dataset.loaded;
+    if (box.hidden) await toggleGroup(el); else { box.hidden = true; await toggleGroup(el); }
+    toast(`「${group}」测速完成`);
+  } catch (e) { toast("测速失败：" + e.message); }
+  btn.disabled = false; btn.textContent = "测速";
+}
+
+/* ---------------- 流量排行 ---------------- */
+let topBy = "node";
+async function loadTop() {
+  try {
+    const r = await api("/api/top?by=" + topBy);
+    const items = (r.items || r.top || []).slice(0, 15);
+    if (!items.length) { $("#top").innerHTML = '<p class="muted">暂无数据（需开启请求记录）</p>'; return; }
+    const bytesOf = it => (pick(it, ["downloadBytes","download"]) || 0) + (pick(it, ["uploadBytes","upload"]) || 0)
+      || pick(it, ["bytes","totalBytes","traffic"]) || 0;
+    const max = Math.max(...items.map(bytesOf), 1);
+    $("#top").innerHTML = items.map(it => {
+      const name = pick(it, ["name","node","policy","domain","key"]) || "—";
+      const b = bytesOf(it);
+      const cnt = pick(it, ["count","requests","requestCount"]);
+      return `<div class="toprow"><span class="nm">${esc(name)}</span>
+        <span class="bar"><i style="width:${Math.max(2, b / max * 100)}%"></i></span>
+        <span class="vl">${fmtBytes(b)}${cnt != null ? " · " + cnt + " 次" : ""}</span></div>`;
+    }).join("");
+  } catch (e) { $("#top").innerHTML = `<p class="err">排行加载失败：${esc(e.message)}</p>`; }
+}
+
+/* ---------------- 标签页 ---------------- */
+let curTab = "overview";
+const tabLoaded = {};
+function switchTab(tab) {
+  curTab = tab;
+  document.querySelectorAll("#main-nav button").forEach(b =>
+    b.classList.toggle("on", b.dataset.tab === tab));
+  ["overview","policies","rules","requests","tools"].forEach(t =>
+    $("#tab-" + t).hidden = t !== tab);
+  if (tabLoaded[tab]) return;
+  tabLoaded[tab] = true;
+  if (tab === "policies") loadPolicies();
+  if (tab === "rules") { loadRuleStats(); loadRules(true); }
+  if (tab === "requests") loadRequests();
+  if (tab === "tools") { loadMitm(); loadLogs(); }
+}
+document.querySelectorAll("#main-nav button").forEach(b =>
+  b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+/* ---------------- 规则 ---------------- */
+function ruleRow(r) {
+  return `<div class="rule"><span class="rt">${esc(r.type || "?")}</span>
+    <span class="rk">${esc(r.key || "")}${r.noResolve ? ' <span class="muted">no-resolve</span>' : ""}</span>
+    <span class="rp">${esc(r.policy || "")}</span></div>`;
+}
+async function loadRuleStats() {
+  try {
+    const s = await api("/api/rule-stats");
+    const chips = [`<span class="chip">共 <b>${Number(s.count || 0).toLocaleString()}</b> 条</span>`];
+    const pol = Object.entries(s.policies || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    pol.forEach(([k, v]) => chips.push(`<span class="chip">${esc(k)} <b>${v}</b></span>`));
+    const types = Object.entries(s.types || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const srcs = (s.sources || []).map(x =>
+      `<div class="toprow"><span class="nm">${esc(x.name || x.kind || "")}</span>
+       <span class="vl">${esc(x.kind || "")} · ${Number(x.count || 0).toLocaleString()} 条</span></div>`).join("");
+    $("#rule-stats").innerHTML =
+      (s.activeProfile ? `<p class="muted" style="margin-bottom:10px">${esc(s.activeProfile)}</p>` : "") +
+      `<div class="chips">${chips.join("")}</div>` +
+      (types.length ? `<div class="chips">${types.map(([k, v]) =>
+        `<span class="chip">${esc(k)} <b>${v}</b></span>`).join("")}</div>` : "") + srcs;
+  } catch (e) { $("#rule-stats").innerHTML = `<p class="err">规则概览失败：${esc(e.message)}</p>`; }
+}
+let rulesOffset = 0;
+async function loadRules(reset) {
+  if (reset) { rulesOffset = 0; $("#rule-list").innerHTML = '<p class="muted">加载中…</p>'; }
+  try {
+    const r = await api(`/api/rules?limit=100&offset=${rulesOffset}`);
+    const items = r.items || [];
+    const html = items.map(ruleRow).join("");
+    if (reset) $("#rule-list").innerHTML = html || '<p class="muted">无规则</p>';
+    else $("#rule-list").insertAdjacentHTML("beforeend", html);
+    rulesOffset = r.nextOffset != null ? r.nextOffset : rulesOffset + items.length;
+    $("#rules-more").hidden = !(items.length && (r.truncated || rulesOffset < (r.count ?? Infinity)));
+  } catch (e) {
+    if (reset) $("#rule-list").innerHTML = `<p class="err">规则列表失败：${esc(e.message)}</p>`;
+    else toast("加载失败：" + e.message);
+  }
+}
+$("#rules-more").addEventListener("click", () => loadRules(false));
+async function ruleMatch() {
+  const host = $("#match-host").value.trim();
+  if (!host) return;
+  $("#match-result").innerHTML = '<p class="muted">测试中…</p>';
+  try {
+    const r = await api("/api/rule-match?host=" + encodeURIComponent(host));
+    if (r.status && r.status !== "matched") {
+      $("#match-result").innerHTML = `<div class="matchcard">${esc(host)}<br>
+        <span class="muted">状态：${esc(r.status)}，未命中规则</span></div>`;
+      return;
+    }
+    $("#match-result").innerHTML = `<div class="matchcard">${esc(host)} →
+      <span class="big">${esc(r.policy || "—")}</span><br>
+      <span class="muted">${esc(r.type || "")} · ${esc(r.key || "")}` +
+      `${r.sourceName || r.source ? " · 来源 " + esc(r.sourceName || r.source) : ""}` +
+      `${r.index != null ? " · 第 " + r.index + " 条" : ""}</span></div>`;
+  } catch (e) { $("#match-result").innerHTML = `<p class="err">测试失败：${esc(e.message)}</p>`; }
+}
+$("#match-btn").addEventListener("click", ruleMatch);
+$("#match-host").addEventListener("keydown", e => { if (e.key === "Enter") ruleMatch(); });
+async function ruleSearch() {
+  const kw = $("#search-kw").value.trim();
+  if (!kw) return;
+  $("#search-result").innerHTML = '<p class="muted">搜索中…</p>';
+  try {
+    const r = await api("/api/rule-search?limit=100&keyword=" + encodeURIComponent(kw));
+    const items = r.items || [];
+    $("#search-result").innerHTML =
+      `<p class="muted" style="margin-bottom:6px">找到 ${r.count != null ? r.count : items.length} 条${r.truncated ? "（仅显示前 100）" : ""}</p>` +
+      (items.map(ruleRow).join("") || '<p class="muted">无匹配规则</p>');
+  } catch (e) { $("#search-result").innerHTML = `<p class="err">搜索失败：${esc(e.message)}</p>`; }
+}
+$("#search-btn").addEventListener("click", ruleSearch);
+$("#search-kw").addEventListener("keydown", e => { if (e.key === "Enter") ruleSearch(); });
+
+/* ---------------- 请求 ---------------- */
+let reqItems = [];
+function renderRequests() {
+  const kw = $("#req-filter").value.trim().toLowerCase();
+  const items = reqItems.filter(r => !kw || String(r.host || "").toLowerCase().includes(kw));
+  if (!items.length) { $("#req-list").innerHTML = '<p class="muted">无请求（需开启请求记录）</p>'; return; }
+  $("#req-list").innerHTML = items.map(r => {
+    const t = r.requestStartTime ? new Date(r.requestStartTime).toLocaleTimeString("zh-CN", {hour12: false}) : "";
+    const fail = r.status && !/success|ok|complete/i.test(String(r.status));
+    return `<div class="req"><div class="rh">${esc(r.host || "")}${r.port ? ":" + r.port : ""}
+      <span class="${fail ? "fail" : "muted"}">${esc(r.status || "")}</span></div>
+      <div class="rm">${esc(r.policyPath || r.policy || "")} · ↓ ${fmtBytes(r.downloadBytes)} ↑ ${fmtBytes(r.uploadBytes)}` +
+      `${r.durationMs != null ? " · " + Math.round(r.durationMs) + "ms" : ""}${t ? " · " + t : ""}</div></div>`;
+  }).join("");
+}
+async function loadRequests() {
+  $("#req-list").innerHTML = '<p class="muted">加载中…</p>';
+  try {
+    const r = await api("/api/requests?limit=50");
+    reqItems = r.items || [];
+    renderRequests();
+  } catch (e) { $("#req-list").innerHTML = `<p class="err">请求列表失败：${esc(e.message)}</p>`; }
+}
+$("#req-refresh").addEventListener("click", loadRequests);
+$("#req-filter").addEventListener("input", renderRequests);
+
+/* ---------------- 工具 ---------------- */
+async function dnsQuery() {
+  const host = $("#dns-host").value.trim();
+  if (!host) return;
+  $("#dns-result").innerHTML = '<p class="muted">查询中…</p>';
+  try {
+    const r = await api(`/api/dns?type=${$("#dns-type").value}&host=` + encodeURIComponent(host));
+    const recs = r.records || r.answers || r.results || r.items;
+    if (Array.isArray(recs) && recs.length) {
+      $("#dns-result").innerHTML = recs.map(x => typeof x === "string"
+        ? `<div class="rule"><span class="rk">${esc(x)}</span></div>`
+        : `<div class="rule"><span class="rt">${esc(x.type || "")}</span>
+           <span class="rk">${esc(x.value || x.address || x.data || JSON.stringify(x))}</span>
+           <span class="rp">${x.ttl != null ? "TTL " + x.ttl : ""}</span></div>`).join("");
+    } else {
+      $("#dns-result").innerHTML = `<pre class="json">${esc(JSON.stringify(r, null, 2))}</pre>`;
+    }
+  } catch (e) { $("#dns-result").innerHTML = `<p class="err">DNS 查询失败：${esc(e.message)}</p>`; }
+}
+$("#dns-btn").addEventListener("click", dnsQuery);
+$("#dns-host").addEventListener("keydown", e => { if (e.key === "Enter") dnsQuery(); });
+async function loadMitm() {
+  try {
+    const m = await api("/api/mitm");
+    const yn = v => v == null ? "—" : (v ? "开" : "关");
+    $("#mitm").innerHTML = `<div class="cards">
+      <div class="card"><div class="k">MITM</div><div class="v">${yn(m.enabled)}</div></div>
+      <div class="card"><div class="k">抓包</div><div class="v">${yn(m.captureEnabled)}</div></div>
+      <div class="card"><div class="k">Wi-Fi 访问</div><div class="v">${yn(m.wifiAccessEnabled)}</div></div>
+      <div class="card"><div class="k">证书</div><div class="v">${m.certificateAvailable == null ? "—" : (m.certificateAvailable ? "已安装" : "无")}</div></div>
+    </div>`;
+  } catch (e) { $("#mitm").innerHTML = `<p class="err">MITM 状态失败：${esc(e.message)}</p>`; }
+}
+async function loadLogs() {
+  try {
+    const r = await api("/api/logs");
+    const items = r.items || [];
+    $("#logs").innerHTML = items.length ? items.map(f =>
+      `<div class="toprow"><span class="nm">${esc(f.name || "")}</span>
+       <span class="vl">${fmtBytes(f.size)}${f.modifiedAt ? " · " +
+         new Date(f.modifiedAt * 1000).toLocaleString("zh-CN", {hour12: false}) : ""}</span></div>`).join("")
+      : '<p class="muted">无日志文件</p>';
+  } catch (e) { $("#logs").innerHTML = `<p class="err">日志列表失败：${esc(e.message)}</p>`; }
+}
+
+/* ---------------- 事件 ---------------- */
+document.querySelectorAll("#mode-seg button").forEach(b =>
+  b.addEventListener("click", async () => {
+    try {
+      await post("/api/mode", {mode: b.dataset.mode});
+      document.querySelectorAll("#mode-seg button").forEach(x => x.classList.toggle("on", x === b));
+      toast("已切换到" + b.textContent + "模式");
+    } catch (e) { toast("模式切换失败：" + e.message); }
+  }));
+document.querySelectorAll("#top-tabs button").forEach(b =>
+  b.addEventListener("click", () => {
+    topBy = b.dataset.by;
+    document.querySelectorAll("#top-tabs button").forEach(x => x.classList.toggle("on", x === b));
+    loadTop();
+  }));
+$("#refresh-btn").addEventListener("click", () => { loadAll(); toast("已刷新"); });
+
+$("#setup-btn").addEventListener("click", async () => {
+  try {
+    await post("/api/setup", {
+      mcp_url: $("#setup-url").value.trim(),
+      mcp_key: $("#setup-key").value.trim(),
+      panel_password: $("#setup-pw").value,
+    });
+    await post("/api/login", {password: $("#setup-pw").value});
+    show("main"); loadAll();
+  } catch (e) { $("#setup-err").textContent = e.message; }
+});
+$("#login-btn").addEventListener("click", async () => {
+  try {
+    await post("/api/login", {password: $("#login-pw").value});
+    show("main"); loadAll();
+  } catch (e) { $("#login-err").textContent = e.message; }
+});
+$("#login-pw").addEventListener("keydown", e => { if (e.key === "Enter") $("#login-btn").click(); });
+
+function loadAll() {
+  tabLoaded.overview = true;
+  loadOverview(); loadSubs(); loadTop();
+  if (curTab === "policies") loadPolicies();
+  if (curTab === "rules") { loadRuleStats(); loadRules(true); }
+  if (curTab === "requests") loadRequests();
+  if (curTab === "tools") { loadMitm(); loadLogs(); }
+}
+setInterval(() => { if (!$("#view-main").hidden && curTab === "overview") loadOverview(); }, 30000);
+
+(async () => {
+  try {
+    const st = await api("/api/state");
+    if (st.needsSetup) { $("#setup-url").value = st.defaultMcpUrl || ""; show("setup"); }
+    else if (!st.authed) show("login");
+    else { show("main"); loadAll(); }
+  } catch (e) { show("login"); }
+})();
+</script>
+</body>
+</html>
