@@ -28,6 +28,7 @@ DEFAULT_MCP_URL = "https://你的节点名.你的tailnet.ts.net/mcp"
 
 # Loon 运行模式：0=分流(rule) 1=全局(global) 2=直连(direct)
 MODE_MAP = {"rule": 0, "global": 1, "direct": 2}
+DEFAULT_CLASH_URL = "http://192.168.1.1:9090"
 
 _sessions: set[str] = set()
 _subs_cache: dict = {"at": 0.0, "data": None}
@@ -148,9 +149,27 @@ def fetch_subs():
         nxt = r.get("offset")
         offset = nxt if isinstance(nxt, int) and nxt > offset else offset + len(r.get("content") or "")
     subs = parse_remote_proxy(profile)
+    # 上次成功值持久化，查询失败/限流时回退显示并标记 stale
+    cache_path = DATA / "subs-cache.json"
+    try:
+        last_good = json.loads(cache_path.read_text("utf-8"))
+    except Exception:
+        last_good = {}
     out = []
     for name, url in subs:
-        out.append(fetch_sub_info(name, url))
+        info = fetch_sub_info(name, url)
+        if info.get("total") is not None:
+            last_good[name] = {k: info.get(k) for k in ("used", "total", "remaining", "expire")}
+            last_good[name]["at"] = time.time()
+        elif name in last_good:
+            info.update(last_good[name])
+            info["stale"] = True
+        out.append(info)
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(last_good, ensure_ascii=False), "utf-8")
+    except Exception:
+        pass
     with _lock:
         _subs_cache.update(at=time.time(), data=out)
     return out
@@ -188,17 +207,15 @@ def fetch_sub_info(name: str, url: str) -> dict:
                                     p.fragment))
     header = ""
     last_err = None
-    for ua in ("Loon/5.0 (iPhone; iOS 18.0)", "clash.meta", "Shadowrocket/2.2.0"):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": ua})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                header = resp.headers.get("subscription-userinfo") or ""
-                resp.read(1024)  # 不需要正文，读一点即弃
-            if header:
-                break
+    try:  # 单次请求，避免触发订阅方限流(429)
+        req = urllib.request.Request(url, headers={"User-Agent": "Loon/5.0 (iPhone; iOS 18.0)"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            header = resp.headers.get("subscription-userinfo") or ""
+            resp.read(1024)  # 不需要正文，读一点即弃
+        if not header:
             last_err = "响应无 subscription-userinfo 头"
-        except Exception as e:
-            last_err = str(e)
+    except Exception as e:
+        last_err = str(e)
     try:
         if not header:
             raise RuntimeError(last_err or "查询失败")
@@ -219,6 +236,123 @@ def fetch_sub_info(name: str, url: str) -> dict:
     except Exception as e:
         info["error"] = str(e)
     return info
+
+
+# ---------------------------------------------------------------- topology
+def _topo_column(counter: dict, cap: int = 12):
+    """{name:(bytes,count)} -> (sorted top list, set of kept names); rest merged into 其他."""
+    items = sorted(counter.items(), key=lambda kv: -kv[1][0])
+    kept, other_b, other_c = [], 0, 0
+    for name, (b, c) in items:
+        if len(kept) < cap:
+            kept.append({"name": name, "bytes": b, "count": c})
+        else:
+            other_b += b
+            other_c += c
+    if other_c:
+        kept.append({"name": "其他", "bytes": other_b, "count": other_c})
+    return kept, {x["name"] for x in kept}
+
+
+def _aggregate_topology(rows):
+    """rows: [(col1, col2, col3, bytes)] -> topology payload columns+links."""
+    cols = [dict(), dict(), dict()]
+    links = [dict(), dict()]
+    for a, b, c, nbytes in rows:
+        for i, name in enumerate((a, b, c)):
+            cur = cols[i].setdefault(name, [0, 0])
+            cur[0] += nbytes
+            cur[1] += 1
+        for i, pair in enumerate(((a, b), (b, c))):
+            cur = links[i].setdefault(pair, [0, 0])
+            cur[0] += nbytes
+            cur[1] += 1
+    col_lists, kept_sets = [], []
+    for counter in cols:
+        lst, kept = _topo_column(counter)
+        col_lists.append(lst)
+        kept_sets.append(kept)
+
+    def map_name(name, kept):
+        return name if name in kept else "其他"
+
+    link_lists = []
+    for i, link in enumerate(links):
+        merged = {}
+        for (frm, to), (b, c) in link.items():
+            key = (map_name(frm, kept_sets[i]), map_name(to, kept_sets[i + 1]))
+            cur = merged.setdefault(key, [0, 0])
+            cur[0] += b
+            cur[1] += c
+        link_lists.append(sorted(
+            ({"from": f, "to": t, "bytes": b, "count": c}
+             for (f, t), (b, c) in merged.items()),
+            key=lambda x: -x["bytes"]))
+    return col_lists, link_lists
+
+
+def clash_topology():
+    cfg = load_config() or {}
+    secret = (cfg.get("clash_secret") or "").strip()
+    if not secret:
+        return {"needsConfig": True,
+                "clashUrl": cfg.get("clash_url") or DEFAULT_CLASH_URL}
+    url = (cfg.get("clash_url") or DEFAULT_CLASH_URL).rstrip("/")
+    device_names = cfg.get("device_names") or {}
+    req = urllib.request.Request(url + "/connections", headers={
+        "Authorization": f"Bearer {secret}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        raise MCPError(f"Clash API HTTP {e.code}（Secret 可能不对）")
+    except Exception as e:
+        raise MCPError(f"Clash API 连接失败: {e}")
+    conns = data.get("connections") or []
+    rows = []
+    for conn in conns:
+        meta = conn.get("metadata") or {}
+        ip = meta.get("sourceIP") or "未知设备"
+        device = device_names.get(ip) or ip
+        rule = conn.get("rulePayload") or conn.get("rule") or "Match"
+        chains = conn.get("chains") or []
+        exit_node = chains[-1] if chains else "DIRECT"
+        nbytes = (conn.get("upload") or 0) + (conn.get("download") or 0)
+        rows.append((str(device), str(rule), str(exit_node), nbytes))
+    (devices, rules, exits), (links1, links2) = _aggregate_topology(rows)
+    return {"downloadTotal": data.get("downloadTotal") or 0,
+            "uploadTotal": data.get("uploadTotal") or 0,
+            "active": len(conns), "devices": devices, "rules": rules,
+            "exits": exits, "links1": links1, "links2": links2}
+
+
+def loon_topology():
+    # loon_request_list limit 上限 50，游标分页拉 4 页
+    items, cursor = [], None
+    for _ in range(4):
+        args = {"limit": 50}
+        if cursor:
+            args["cursor"] = cursor
+        r = mcp_call("loon_request_list", args)
+        batch = r.get("items") or []
+        items.extend(batch)
+        cursor = r.get("nextCursor")
+        if not cursor or not batch:
+            break
+    rows, down_total, up_total = [], 0, 0
+    for it in items:
+        host = it.get("host") or "未知域名"
+        policy = it.get("policy") or "取消/拦截"
+        path = it.get("policyPath") or ""
+        exit_node = path.split("▶")[-1].strip() if path else policy
+        down, up = it.get("downloadBytes") or 0, it.get("uploadBytes") or 0
+        down_total += down
+        up_total += up
+        rows.append((str(host), str(policy), str(exit_node) or policy, down + up))
+    (devices, rules, exits), (links1, links2) = _aggregate_topology(rows)
+    return {"downloadTotal": down_total, "uploadTotal": up_total,
+            "active": len(items), "devices": devices, "rules": rules,
+            "exits": exits, "links1": links1, "links2": links2}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -325,6 +459,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(mcp_call("loon_mitm_status"))
             if path == "/api/logs":
                 return self.send_json(mcp_call("loon_log_list"))
+            if path == "/api/topology/clash":
+                return self.send_json(clash_topology())
+            if path == "/api/topology/loon":
+                return self.send_json(loon_topology())
             return self.send_json({"error": "not found"}, 404)
         except MCPError as e:
             return self.send_json({"error": str(e)}, 502)
@@ -379,6 +517,30 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "mode 须为 rule/global/direct"}, 400)
                 code = f"var ok = $config.setRunningModel({MODE_MAP[mode]}); $done({{ok: !!ok}});"
                 return self.send_json(self.script_result(code))
+            if path == "/api/settings/clash":
+                cfg = load_config()
+                if not cfg:
+                    return self.send_json({"error": "尚未配置"}, 409)
+                url = (body.get("url") or "").strip()
+                secret = (body.get("secret") or "").strip()
+                if url:
+                    if not re.match(r"https?://", url):
+                        return self.send_json({"error": "地址须以 http:// 或 https:// 开头"}, 400)
+                    cfg["clash_url"] = url.rstrip("/")
+                if secret:
+                    cfg["clash_secret"] = secret
+                if "device_names" in body:
+                    names = body.get("device_names")
+                    if isinstance(names, str):
+                        try:
+                            names = json.loads(names) if names.strip() else {}
+                        except Exception:
+                            return self.send_json({"error": "设备名映射须为 JSON 对象"}, 400)
+                    if not isinstance(names, dict):
+                        return self.send_json({"error": "设备名映射须为 JSON 对象"}, 400)
+                    cfg["device_names"] = {str(k): str(v) for k, v in names.items()}
+                save_config(cfg)
+                return self.send_json({"ok": True})
             if path == "/api/benchmark":
                 group = body.get("group") or ""
                 if not group:

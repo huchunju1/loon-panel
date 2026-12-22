@@ -116,6 +116,15 @@
   pre.json { white-space: pre-wrap; word-break: break-all; font-size: 12px;
     background: rgba(0,0,0,.25); border-radius: 12px; padding: 12px; }
   .loadmore { width: 100%; margin-top: 10px; }
+  .topo-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .topo-scroll svg { display: block; min-width: 640px; width: 100%; height: auto; }
+  .topo-node rect { fill: rgba(255,255,255,.07); stroke: rgba(255,255,255,.16); }
+  .topo-node text { fill: #f2f4fa; font-size: 12px; }
+  .topo-node .sub { fill: rgba(255,255,255,.55); font-size: 10px; }
+  .topo-col { fill: rgba(255,255,255,.6); font-size: 12px; font-weight: 600; }
+  .topo-link { fill: none; opacity: .55; }
+  textarea { font: inherit; width: 100%; padding: 12px; border-radius: 12px; margin-bottom: 12px;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff; }
 </style>
 </head>
 <body>
@@ -166,6 +175,7 @@
       <button data-tab="rules">规则</button>
       <button data-tab="requests">请求</button>
       <button data-tab="tools">工具</button>
+      <button data-tab="topology">拓扑</button>
     </nav>
 
     <div id="tab-overview">
@@ -257,6 +267,34 @@
       <div id="logs"><p class="muted">加载中…</p></div>
     </section>
     </div>
+
+    <div id="tab-topology" hidden>
+    <section class="glass">
+      <h2>实时流量拓扑</h2>
+      <div class="formrow">
+        <div class="seg" id="topo-mode">
+          <button data-tmode="clash" class="on">路由器</button>
+          <button data-tmode="loon">Loon</button>
+        </div>
+        <input id="topo-filter" type="text" placeholder="搜索设备、规则、域名或出口" autocomplete="off">
+        <button id="topo-pause">暂停</button>
+        <button id="topo-settings-btn">设置</button>
+      </div>
+      <div class="cards" id="topo-stats" style="margin-bottom:12px"></div>
+      <div id="topo-body"><p class="muted">加载中…</p></div>
+    </section>
+    <section class="glass" id="topo-settings" hidden>
+      <h2>路由器（OpenClash）设置</h2>
+      <label>Clash API 地址</label>
+      <input id="clash-url" type="url" autocomplete="off" placeholder="http://192.168.1.1:9090">
+      <label>Secret（只存服务端，不回显；留空不改）</label>
+      <input id="clash-secret" type="password" autocomplete="off" placeholder="OpenClash 的 secret">
+      <label>设备名映射 JSON（可选，如 {"192.168.1.115":"iPhone"}）</label>
+      <textarea id="clash-devices" rows="3" placeholder='{"192.168.1.115": "iPhone"}'></textarea>
+      <button class="primary" id="clash-save">保存</button>
+      <p class="err" id="clash-err"></p>
+    </section>
+    </div>
   </main>
 </div>
 <div class="toast" id="toast"></div>
@@ -271,7 +309,7 @@ function fmtBytes(n) {
   if (n == null || !isFinite(n)) return "—";
   const u = ["B","KB","MB","GB","TB"]; let i = 0;
   while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)) + " " + u[i];
+  return (i === 0 ? Math.round(n) : n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)) + " " + u[i];
 }
 function fmtExpire(ts) {
   if (!ts) return "";
@@ -362,7 +400,7 @@ async function loadSubs() {
       const pct = Math.max(0, Math.min(100, s.remaining / s.total * 100));
       return `<div class="sub">
         <div class="row"><span class="name">${esc(s.name)}</span>
-          <span class="meta">已用 ${fmtBytes(s.used)} / ${fmtBytes(s.total)} · ${esc(fmtExpire(s.expire))}</span></div>
+          <span class="meta">已用 ${fmtBytes(s.used)} / ${fmtBytes(s.total)} · ${esc(fmtExpire(s.expire))}${s.stale ? " · 缓存" : ""}</span></div>
         <div class="row"><span>剩余 <b>${fmtBytes(s.remaining)}</b></span><span class="meta">${pct.toFixed(1)}%</span></div>
         <div class="bar"><i class="${pct < 10 ? "low" : ""}" style="width:${pct}%"></i></div>
       </div>`;
@@ -499,8 +537,9 @@ function switchTab(tab) {
   curTab = tab;
   document.querySelectorAll("#main-nav button").forEach(b =>
     b.classList.toggle("on", b.dataset.tab === tab));
-  ["overview","policies","rules","requests","tools"].forEach(t =>
+  ["overview","policies","rules","requests","tools","topology"].forEach(t =>
     $("#tab-" + t).hidden = t !== tab);
+  if (tab === "topology") startTopo(); else stopTopo();
   if (tabLoaded[tab]) return;
   tabLoaded[tab] = true;
   if (tab === "policies") loadPolicies();
@@ -657,6 +696,126 @@ async function loadLogs() {
   } catch (e) { $("#logs").innerHTML = `<p class="err">日志列表失败：${esc(e.message)}</p>`; }
 }
 
+/* ---------------- 拓扑 ---------------- */
+let topoMode = "clash", topoTimer = null, topoPaused = false, topoPrev = null, topoData = null, topoHoldUntil = 0;
+const TOPO_COLORS = ["#64d2ff", "#ff9f0a", "#30d158", "#bf5af2", "#ff6482", "#ffd60a",
+                     "#5e5ce6", "#64ffda", "#ff8a5c", "#8ac6ff", "#a6ffcb", "#f2a6ff", "#c7c7cc"];
+function topoInterval() { return topoMode === "clash" ? 2000 : 5000; }
+function startTopo() {
+  stopTopo();
+  loadTopology();
+  topoTimer = setInterval(() => {
+    if (!topoPaused && curTab === "topology" && Date.now() > topoHoldUntil) loadTopology();
+  }, topoInterval());
+}
+function stopTopo() { if (topoTimer) { clearInterval(topoTimer); topoTimer = null; } }
+async function loadTopology() {
+  try {
+    const d = await api("/api/topology/" + topoMode);
+    if (d.needsConfig) {
+      $("#topo-settings").hidden = false;
+      if (d.clashUrl) $("#clash-url").value = d.clashUrl;
+      $("#topo-body").innerHTML = '<p class="muted">先在下面填 OpenClash 的 Secret，保存后自动刷新。</p>';
+      $("#topo-stats").innerHTML = "";
+      return;
+    }
+    const now = Date.now();
+    let downRate = null, upRate = null;
+    if (topoPrev && topoPrev.mode === topoMode && now > topoPrev.at) {
+      const dt = (now - topoPrev.at) / 1000;
+      downRate = Math.max(0, (d.downloadTotal - topoPrev.down) / dt);
+      upRate = Math.max(0, (d.uploadTotal - topoPrev.up) / dt);
+    }
+    topoPrev = {mode: topoMode, at: now, down: d.downloadTotal, up: d.uploadTotal};
+    topoData = d;
+    $("#topo-stats").innerHTML =
+      `<div class="card"><div class="k">下载速率</div><div class="v down">${downRate == null ? "—" : fmtBytes(downRate) + "/s"}</div></div>
+       <div class="card"><div class="k">上传速率</div><div class="v up">${upRate == null ? "—" : fmtBytes(upRate) + "/s"}</div></div>
+       <div class="card"><div class="k">${topoMode === "clash" ? "活动连接" : "最近请求"}</div><div class="v">${d.active ?? "—"}</div></div>
+       <div class="card"><div class="k">累计 ↓ / ↑</div><div class="v" style="font-size:16px">${fmtBytes(d.downloadTotal)} / ${fmtBytes(d.uploadTotal)}</div></div>`;
+    renderTopology();
+  } catch (e) {
+    $("#topo-body").innerHTML = `<p class="err">拓扑加载失败：${esc(e.message)}</p>`;
+  }
+}
+function renderTopology() {
+  const d = topoData;
+  if (!d) return;
+  const kw = $("#topo-filter").value.trim().toLowerCase();
+  const cols = [d.devices || [], d.rules || [], d.exits || []];
+  if (!cols[0].length) { $("#topo-body").innerHTML = '<p class="muted">暂无连接数据</p>'; return; }
+  const labels = topoMode === "clash" ? ["01 入口设备", "02 命中规则", "03 实际出口"]
+                                      : ["01 域名", "02 策略", "03 出口"];
+  const W = 900, colX = [10, 360, 710], colW = 180, nodeH = 40, gap = 10, top = 34;
+  const maxRows = Math.max(...cols.map(c => c.length), 1);
+  const H = top + maxRows * (nodeH + gap) + 6;
+  const pos = cols.map((col, ci) => {
+    const m = {};
+    col.forEach((n, i) => { m[n.name] = {x: colX[ci], y: top + i * (nodeH + gap), node: n}; });
+    return m;
+  });
+  const maxBytes = Math.max(1, ...cols.flat().map(n => n.bytes || 0));
+  const linkSvg = (links, ci) => (links || []).map((l, li) => {
+    const a = pos[ci][l.from], b = pos[ci + 1][l.to];
+    if (!a || !b) return "";
+    if (kw && !(l.from.toLowerCase().includes(kw) || l.to.toLowerCase().includes(kw))) return "";
+    const x1 = a.x + colW, y1 = a.y + nodeH / 2, x2 = b.x, y2 = b.y + nodeH / 2, mx = (x1 + x2) / 2;
+    const w = Math.max(1, Math.min(14, Math.sqrt((l.bytes || 0) / maxBytes) * 14));
+    const color = TOPO_COLORS[cols[ci].findIndex(n => n.name === l.from) % TOPO_COLORS.length];
+    return `<path class="topo-link" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"
+      stroke="${color}" stroke-width="${w}"><title>${esc(l.from)} → ${esc(l.to)} · ${fmtBytes(l.bytes)} · ${l.count} 条</title></path>`;
+  }).join("");
+  const nodeSvg = cols.map((col, ci) => col.map((n, i) => {
+    if (kw && !n.name.toLowerCase().includes(kw)) return "";
+    const p = pos[ci][n.name];
+    const name = n.name.length > 18 ? n.name.slice(0, 17) + "…" : n.name;
+    return `<g class="topo-node"><rect x="${p.x}" y="${p.y}" width="${colW}" height="${nodeH}" rx="10"
+        style="stroke:${TOPO_COLORS[i % TOPO_COLORS.length]}66"></rect>
+      <text x="${p.x + 10}" y="${p.y + 17}">${esc(name)}</text>
+      <text class="sub" x="${p.x + 10}" y="${p.y + 32}">${fmtBytes(n.bytes)} · ${n.count} 条</text></g>`;
+  }).join("")).join("");
+  const headSvg = labels.map((t, i) =>
+    `<text class="topo-col" x="${colX[i]}" y="20">${t} ${cols[i].length}</text>`).join("");
+  const oldScroll = document.querySelector(".topo-scroll");
+  const sl = oldScroll ? oldScroll.scrollLeft : 0, sy = window.scrollY;
+  $("#topo-body").innerHTML =
+    `<div class="topo-scroll"><svg viewBox="0 0 ${W} ${H}" role="img">${headSvg}` +
+    linkSvg(d.links1, 0) + linkSvg(d.links2, 1) + nodeSvg + "</svg></div>";
+  const newScroll = document.querySelector(".topo-scroll");
+  if (newScroll && sl) newScroll.scrollLeft = sl;
+  if (window.scrollY !== sy) window.scrollTo(0, sy);
+}
+document.querySelectorAll("#topo-mode button").forEach(b =>
+  b.addEventListener("click", () => {
+    topoMode = b.dataset.tmode; topoPrev = null; topoData = null;
+    document.querySelectorAll("#topo-mode button").forEach(x => x.classList.toggle("on", x === b));
+    if (curTab === "topology") startTopo();
+  }));
+$("#topo-pause").addEventListener("click", () => {
+  topoPaused = !topoPaused;
+  $("#topo-pause").textContent = topoPaused ? "继续" : "暂停";
+});
+$("#topo-filter").addEventListener("input", renderTopology);
+["touchstart","touchmove","wheel"].forEach(ev =>
+  $("#topo-body").addEventListener(ev, () => { topoHoldUntil = Date.now() + 8000; }, {passive: true}));
+$("#topo-settings-btn").addEventListener("click", () => {
+  $("#topo-settings").hidden = !$("#topo-settings").hidden;
+});
+$("#clash-save").addEventListener("click", async () => {
+  try {
+    const body = {url: $("#clash-url").value.trim(), secret: $("#clash-secret").value.trim()};
+    const dev = $("#clash-devices").value.trim();
+    if (dev) body.device_names = dev;
+    await post("/api/settings/clash", body);
+    $("#clash-secret").value = "";
+    $("#clash-err").textContent = "";
+    $("#topo-settings").hidden = true;
+    topoPrev = null;
+    toast("已保存");
+    loadTopology();
+  } catch (e) { $("#clash-err").textContent = e.message; }
+});
+
 /* ---------------- 事件 ---------------- */
 document.querySelectorAll("#mode-seg button").forEach(b =>
   b.addEventListener("click", async () => {
@@ -700,6 +859,7 @@ function loadAll() {
   if (curTab === "rules") { loadRuleStats(); loadRules(true); }
   if (curTab === "requests") loadRequests();
   if (curTab === "tools") { loadMitm(); loadLogs(); }
+  if (curTab === "topology") loadTopology();
 }
 setInterval(() => { if (!$("#view-main").hidden && curTab === "overview") loadOverview(); }, 30000);
 
